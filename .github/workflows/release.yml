@@ -3,8 +3,7 @@ name: Build and release filebroker FFmpeg
 on:
   push:
     branches:
-      - release/9.0
-      - release/9.1
+      - "release/*"
     tags:
       - "filebroker-*"
 
