@@ -12,6 +12,23 @@ curl -fsSL \
   | bash
 ```
 
+### macOS and Linux
+
+Simply run the command above.
+
+### Windows (x86-64)
+
+Open [MSYS2 UCRT64](https://www.msys2.org/) and run `pacman -Syu` before using the command above.
+If MSYS2 asks to close the terminal, reopen UCRT64 and repeat the update.
+The installer uses pacman to install build dependencies and Windows PowerShell to switch the
+`current` directory junction after testing the build. Run it as your usual user.
+
+By default, each release gets its own directory under `%LOCALAPPDATA%\filebroker-ffmpeg`.
+To choose another writable location, export `FILEBROKER_FFMPEG_ROOT` in UCRT64 first.
+Existing release directories are preserved. Add the printed `current\bin` directory to your
+Windows PATH once. In a new PowerShell session, check `Get-Command ffmpeg -All` for older
+installations that might take precedence.
+
 # FFmpeg README
 
 FFmpeg is a collection of libraries and tools to process multimedia content

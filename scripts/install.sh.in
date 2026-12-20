@@ -5,29 +5,44 @@ set -euo pipefail
 FILEBROKER_VERSION="@VERSION@"
 REPOSITORY="filebroker/FFmpeg"
 
-INSTALL_ROOT="/opt/filebroker-ffmpeg"
-INSTALL_DIR="${INSTALL_ROOT}/${FILEBROKER_VERSION}"
-CURRENT_LINK="${INSTALL_ROOT}/current"
-
 if [[ "${FILEBROKER_VERSION}" == @* ]]; then
     echo "This installer template has not been configured for a release." >&2
     exit 1
 fi
 
-if [[ "${EUID}" -eq 0 ]]; then
+OS="$(uname -s)"
+INSTALL_ROOT="/opt/filebroker-ffmpeg"
+EXE=""
+if [[ "${MSYSTEM:-}" == UCRT64 && "${MINGW_PREFIX:-}" == /ucrt64 ]]; then
+    OS=Windows
+    EXE=".exe"
+    INSTALL_ROOT="$(cygpath -au "${FILEBROKER_FFMPEG_ROOT:-${LOCALAPPDATA}/filebroker-ffmpeg}")"
+elif [[ "$OS" == MINGW* || "$OS" == MSYS* || "$OS" == CYGWIN* ]]; then
+    echo "Run this installer in the MSYS2 UCRT64 shell." >&2
+    exit 1
+elif [[ "${EUID}" -eq 0 ]]; then
     echo "Do not run this installer as root." >&2
     echo "Run it as your normal user; sudo will be used when required." >&2
     exit 1
-fi
-
-if ! command -v sudo >/dev/null 2>&1; then
+elif ! command -v sudo >/dev/null 2>&1; then
     echo "sudo is required." >&2
     exit 1
 fi
 
-OS="$(uname -s)"
+INSTALL_DIR="${INSTALL_ROOT}/${FILEBROKER_VERSION}"
+CURRENT_LINK="${INSTALL_ROOT}/current"
 
-if [[ "${OS}" == "Linux" ]]; then
+if [[ "$OS" == Windows ]]; then
+    if ! command -v powershell.exe >/dev/null || ! command -v pacman >/dev/null; then
+        echo "MSYS2 pacman and Windows PowerShell are required." >&2
+        exit 1
+    fi
+    mkdir -p "$INSTALL_ROOT"
+    if [[ -e "$INSTALL_DIR" || ! -w "$INSTALL_ROOT" ]]; then
+        echo "Choose a writable FILEBROKER_FFMPEG_ROOT without an existing $FILEBROKER_VERSION." >&2
+        exit 1
+    fi
+elif [[ "${OS}" == "Linux" ]]; then
     if [[ ! -r /etc/os-release ]]; then
         echo "Unable to determine Linux distribution: /etc/os-release does not exist." >&2
         exit 1
@@ -352,7 +367,90 @@ install_macos_dependencies() {
       ${LDFLAGS:+ ${LDFLAGS}}"
 }
 
-if [[ "${OS}" == "Darwin" ]]; then
+install_ucrt64_dependencies() {
+    echo "Installing MSYS2 UCRT64 build dependencies..."
+    local packages=(
+        gcc binutils pkgconf nasm openssl libx264 x265 svt-av1 aom dav1d
+        libvpx libwebp libjxl openjpeg2 opus libvorbis lame libtheora
+        speex gsm twolame libass freetype fontconfig fribidi harfbuzz
+        libxml2 zimg libsoxr lcms2
+    )
+    pacman -S --needed --noconfirm make diffutils gawk curl tar gzip \
+        "${packages[@]/#/mingw-w64-ucrt-x86_64-}"
+}
+
+# Follow the PE import table recursively. Leave Windows system libraries to the OS.
+copy_ucrt64_dlls() {
+    local binary="$1" dest="$2" imports dll
+    imports="$(LC_ALL=C /ucrt64/bin/objdump.exe -p "$binary" |
+        awk '/DLL Name:/ { sub(/\r$/, ""); print $3 }')"
+    while IFS= read -r dll; do
+        [[ -n "$dll" && -f "/ucrt64/bin/$dll" && ! -e "$dest/$dll" ]] || continue
+        cp "/ucrt64/bin/$dll" "$dest/"
+        copy_ucrt64_dlls "$dest/$dll" "$dest"
+    done <<< "$imports"
+}
+
+install_windows() {
+    local staging system32
+    WINDOWS_STAGE="$(mktemp -d "${INSTALL_ROOT}/.stage.XXXXXXXX")"
+    staging="$WINDOWS_STAGE"
+    mkdir "$staging/bin"
+    cp ffmpeg.exe ffprobe.exe "$staging/bin/"
+    copy_ucrt64_dlls ffmpeg.exe "$staging/bin"
+    copy_ucrt64_dlls ffprobe.exe "$staging/bin"
+
+    # Check that both programs start without the MSYS2 toolchain on PATH.
+    system32="$(cygpath -uS)"
+    (
+        cd "$staging/bin"
+        export PATH="$system32"
+        ./ffmpeg.exe -version >/dev/null
+        ./ffprobe.exe -version >/dev/null
+    )
+
+    # MSYS2's ln -s may copy directories. Use a native NTFS junction instead.
+    # Prepare the new junction before moving the old one out of the way.
+    local windows_stage windows_root
+    windows_stage="$(cygpath -aw "$staging")"
+    windows_root="$(cygpath -aw "$INSTALL_ROOT")"
+    MSYS2_ARG_CONV_EXCL='*' FB_STAGE="$windows_stage" FB_ROOT="$windows_root" \
+        FB_VERSION="$FILEBROKER_VERSION" powershell.exe -NoProfile -NonInteractive -Command '
+        $ErrorActionPreference = "Stop"
+        $target = Join-Path $env:FB_ROOT $env:FB_VERSION
+        $current = Join-Path $env:FB_ROOT "current"
+        $next = "$current.$([guid]::NewGuid())"
+        $old = "$current.$([guid]::NewGuid())"
+        $previous = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
+        if ($previous -and $previous.LinkType -ne "Junction") {
+            throw "Refusing to replace a non-junction at $current"
+        }
+        [IO.Directory]::Move($env:FB_STAGE, $target)
+        try {
+            New-Item -ItemType Junction -Path $next -Target $target | Out-Null
+            if ($previous) { [IO.Directory]::Move($current, $old) }
+            try {
+                [IO.Directory]::Move($next, $current)
+            } catch {
+                if ($previous) { [IO.Directory]::Move($old, $current) }
+                throw
+            }
+        } catch {
+            if ([IO.Directory]::Exists($next)) { [IO.Directory]::Delete($next) }
+            [IO.Directory]::Move($target, $env:FB_STAGE)
+            throw
+        }
+        if ($previous) { [IO.Directory]::Delete($old) }
+    '
+    WINDOWS_STAGE=""
+    echo "Installed filebroker FFmpeg ${FILEBROKER_VERSION}."
+    echo "Use this directory on your Windows PATH (before any other FFmpeg installation):"
+    cygpath -aw "${CURRENT_LINK}/bin"
+}
+
+if [[ "$OS" == Windows ]]; then
+    install_ucrt64_dependencies
+elif [[ "${OS}" == "Darwin" ]]; then
     install_macos_dependencies
 else
     case "${ID}" in
@@ -399,7 +497,13 @@ fi
 SOURCE_DIR="$(mktemp -d)"
 TEST_DIR="$(mktemp -d)"
 
+WINDOWS_STAGE=""
 cleanup() {
+    # Release the working directory before deleting the build tree on Windows.
+    cd /
+    if [[ -n "$WINDOWS_STAGE" ]]; then
+        rm -rf -- "$WINDOWS_STAGE"
+    fi
     rm -rf "${SOURCE_DIR}" "${TEST_DIR}"
 }
 
@@ -418,6 +522,7 @@ curl -fsSL "${SOURCE_URL}" \
         -C "${SOURCE_DIR}"
 
 cd "${SOURCE_DIR}"
+printf '%s\n' "$FILEBROKER_VERSION" > FF_VERSION
 
 echo
 echo "Configuring FFmpeg..."
@@ -457,13 +562,13 @@ echo "Configuring FFmpeg..."
 echo
 echo "Building FFmpeg..."
 
-make -j"$(cpu_count)" ffmpeg ffprobe
+make -j"$(cpu_count)" "ffmpeg${EXE}" "ffprobe${EXE}"
 
 echo
 echo "Testing HLS fMP4 mehd output..."
 
-./ffmpeg \
-    -v error \
+"./ffmpeg${EXE}" \
+    -nostdin -v error \
     -f lavfi \
     -i "testsrc=size=128x72:rate=30" \
     -t 2 \
@@ -471,8 +576,8 @@ echo "Testing HLS fMP4 mehd output..."
     -pix_fmt yuv420p \
     "${TEST_DIR}/input.mp4"
 
-./ffmpeg \
-    -v error \
+"./ffmpeg${EXE}" \
+    -nostdin -v error \
     -i "${TEST_DIR}/input.mp4" \
     -c:v libx264 \
     -f hls \
@@ -492,6 +597,11 @@ echo "HLS fMP4 mehd verification succeeded."
 
 echo
 echo "Installing filebroker FFmpeg ${FILEBROKER_VERSION}:"
+
+if [[ "$OS" == Windows ]]; then
+    install_windows
+    exit 0
+fi
 
 sudo mkdir -p "${INSTALL_ROOT}"
 

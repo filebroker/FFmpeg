@@ -219,6 +219,7 @@ jobs:
         with:
           context: .
           file: Dockerfile.release
+          build-args: FILEBROKER_VERSION=${{ github.ref_name }}
           push: true
           tags: |
             ${{ steps.image.outputs.name }}:${{ github.ref_name }}
