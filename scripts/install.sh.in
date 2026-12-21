@@ -448,6 +448,7 @@ install_windows() {
     cygpath -aw "${CURRENT_LINK}/bin"
 }
 
+# Keep package managers and their hooks from reading the script when piped to bash.
 if [[ "$OS" == Windows ]]; then
     install_ucrt64_dependencies
 elif [[ "${OS}" == "Darwin" ]]; then
@@ -492,7 +493,7 @@ else
             fi
             ;;
     esac
-fi
+fi </dev/null
 
 SOURCE_DIR="$(mktemp -d)"
 TEST_DIR="$(mktemp -d)"
@@ -599,7 +600,7 @@ echo
 echo "Installing filebroker FFmpeg ${FILEBROKER_VERSION}:"
 
 if [[ "$OS" == Windows ]]; then
-    install_windows
+    install_windows </dev/null
     exit 0
 fi
 
