@@ -14,7 +14,28 @@ curl -fsSL \
 
 ### macOS and Linux
 
-Simply run the command above.
+The command above uses sudo to install releases under `/opt/filebroker-ffmpeg`
+and link `ffmpeg` and `ffprobe` into `/usr/local/bin`.
+
+For a user installation without sudo, set an absolute, writable root.
+On macOS the installer still uses Homebrew for build dependencies.
+On Linux, install the build dependencies first. This mode skips system
+package installation.
+
+```bash
+export FILEBROKER_FFMPEG_ROOT="$HOME/.local/filebroker-ffmpeg"
+curl -fsSL https://github.com/filebroker/FFmpeg/releases/latest/download/install.sh | bash
+```
+
+Add the following line to your shell profile and start a new shell:
+
+```bash
+export PATH="$HOME/.local/filebroker-ffmpeg/current/bin:$PATH"
+```
+
+Adjust the path if you chose a different root. Each release gets its own
+directory. The installer refuses to overwrite an existing release and
+updates the `current` symlink after the build passes the HLS test.
 
 ### Windows (x86-64)
 

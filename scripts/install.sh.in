@@ -24,6 +24,12 @@ elif [[ "${EUID}" -eq 0 ]]; then
     echo "Do not run this installer as root." >&2
     echo "Run it as your normal user; sudo will be used when required." >&2
     exit 1
+elif [[ -n "${FILEBROKER_FFMPEG_ROOT:-}" ]]; then
+    INSTALL_ROOT="$FILEBROKER_FFMPEG_ROOT"
+    if [[ "$INSTALL_ROOT" != /* ]]; then
+        echo "FILEBROKER_FFMPEG_ROOT must be an absolute path." >&2
+        exit 1
+    fi
 elif ! command -v sudo >/dev/null 2>&1; then
     echo "sudo is required." >&2
     exit 1
@@ -37,12 +43,21 @@ if [[ "$OS" == Windows ]]; then
         echo "MSYS2 pacman and Windows PowerShell are required." >&2
         exit 1
     fi
+fi
+
+if [[ "$OS" == Windows || -n "${FILEBROKER_FFMPEG_ROOT:-}" ]]; then
     mkdir -p "$INSTALL_ROOT"
-    if [[ -e "$INSTALL_DIR" || ! -w "$INSTALL_ROOT" ]]; then
+    if [[ "$OS" != Windows && -e "$CURRENT_LINK" && ! -L "$CURRENT_LINK" ]]; then
+        echo "$CURRENT_LINK exists and is not a symlink." >&2
+        exit 1
+    fi
+    if [[ -e "$INSTALL_DIR" || -L "$INSTALL_DIR" || ! -w "$INSTALL_ROOT" ]]; then
         echo "Choose a writable FILEBROKER_FFMPEG_ROOT without an existing $FILEBROKER_VERSION." >&2
         exit 1
     fi
-elif [[ "${OS}" == "Linux" ]]; then
+fi
+
+if [[ "$OS" == Linux && -z "${FILEBROKER_FFMPEG_ROOT:-}" ]]; then
     if [[ ! -r /etc/os-release ]]; then
         echo "Unable to determine Linux distribution: /etc/os-release does not exist." >&2
         exit 1
@@ -50,7 +65,7 @@ elif [[ "${OS}" == "Linux" ]]; then
 
     # shellcheck disable=SC1091
     source /etc/os-release
-elif [[ "${OS}" != "Darwin" ]]; then
+elif [[ "$OS" != Darwin && "$OS" != Linux && "$OS" != Windows ]]; then
     echo "Unsupported operating system: ${OS}" >&2
     exit 1
 fi
@@ -453,6 +468,8 @@ if [[ "$OS" == Windows ]]; then
     install_ucrt64_dependencies
 elif [[ "${OS}" == "Darwin" ]]; then
     install_macos_dependencies
+elif [[ -n "${FILEBROKER_FFMPEG_ROOT:-}" ]]; then
+    echo "Using preinstalled Linux build dependencies for a user installation."
 else
     case "${ID}" in
         debian|ubuntu)
@@ -601,6 +618,16 @@ echo "Installing filebroker FFmpeg ${FILEBROKER_VERSION}:"
 
 if [[ "$OS" == Windows ]]; then
     install_windows </dev/null
+    exit 0
+fi
+
+if [[ -n "${FILEBROKER_FFMPEG_ROOT:-}" ]]; then
+    mkdir "$INSTALL_DIR"
+    mkdir "$INSTALL_DIR/bin"
+    install -m 0755 ffmpeg ffprobe "$INSTALL_DIR/bin/"
+    ln -sfn "$INSTALL_DIR" "$CURRENT_LINK"
+    echo "Installed filebroker FFmpeg ${FILEBROKER_VERSION}."
+    printf 'Add %s to the front of your PATH.\n' "$CURRENT_LINK/bin"
     exit 0
 fi
 
